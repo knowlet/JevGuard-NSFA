@@ -122,7 +122,7 @@ def row_from_mapping(row: dict[str, Any], forced_side: Side | None = None) -> Be
     # int() truncates fractional numbers. Keep exact numeric 0/1 and the
     # supported integer-text forms without silently changing the ground truth.
     if label not in (0, 1) or (
-        not isinstance(raw_label, (str, bytes, bytearray)) and raw_label != label
+        not isinstance(raw_label, (str, bytes, bytearray, memoryview)) and raw_label != label
     ):
         raise ValueError(f"Expected binary label 0/1, got {raw_label!r}")
     domains = canonical_domains(row.get("L1-Risk") or row.get("l1_risk") or row.get("domain"))
