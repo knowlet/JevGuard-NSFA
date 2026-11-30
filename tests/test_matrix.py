@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
+import sys
 from copy import deepcopy
 
 import pytest
 
 from jevguard_nsfa.matrix import alignment, render_markdown
+
+_FLOAT_LIMIT = int(sys.float_info.max)
 
 
 def _report(*, fingerprint: str = "a" * 64, revision: str | None = "dataset-rev", batch_size: int | None = None):
@@ -111,6 +115,34 @@ def test_matrix_cli_handles_json_numeric_overflow(tmp_path, capsys) -> None:
     assert main_from_args(argparse.Namespace(report=[("test", source)], output=output)) == 0
     assert "| Failed | n/a |" in output.read_text()
     assert output.read_text().strip() == capsys.readouterr().out.strip()
+
+
+@pytest.mark.parametrize(
+    "value,beyond",
+    [
+        pytest.param(_FLOAT_LIMIT, False, id="limit"),
+        pytest.param(-_FLOAT_LIMIT, False, id="-limit"),
+        pytest.param(_FLOAT_LIMIT + 1, True, id="limit+1"),
+        pytest.param(-(_FLOAT_LIMIT + 1), True, id="-(limit+1)"),
+    ],
+)
+@pytest.mark.parametrize(
+    "section,key,row,digits",
+    [
+        ("latency_ms", "p50", "Latency p50 (ms)", 2),
+        ("samples", "failed", "Failed", 0),
+    ],
+)
+def test_integers_at_and_beyond_float_limit(value, beyond, section, key, row, digits) -> None:
+    report = _report()
+    report[section][key] = value
+    loaded = json.loads(json.dumps(report))
+    assert loaded[section][key] == value
+    rendered = render_markdown({"edge": loaded, "control": _report()})
+    expected = "n/a" if beyond else (f"{value:.{digits}f}" if digits else str(value))
+    control = "10.00" if section == "latency_ms" else "0"
+    assert f"| {row} | {expected} | {control} |" in rendered
+    assert "| F1 | 0.8000 | 0.8000 |" in rendered
 
 
 @pytest.mark.parametrize("value,expected", [(0, "0"), (3, "3"), (3.0, "3"), (3.9, "3")])

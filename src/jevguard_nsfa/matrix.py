@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +58,10 @@ def _fmt(value: Any, digits: int) -> str:
     if isinstance(value, bool):
         return str(value).lower()
     if isinstance(value, (int, float)):
+        # math.isfinite converts ints to float and rounds values above the
+        # largest finite float back into range, so compare magnitude first.
+        if isinstance(value, int) and abs(value) > int(sys.float_info.max):
+            return "n/a"
         try:
             if not math.isfinite(value):
                 return "n/a"
