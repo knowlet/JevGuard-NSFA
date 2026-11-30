@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import json
+import sys
 from copy import deepcopy
 
+import pytest
+
 from jevguard_nsfa.matrix import alignment, render_markdown
+
+_FLOAT_LIMIT = int(sys.float_info.max)
 
 
 def _report(*, fingerprint: str = "a" * 64, revision: str | None = "dataset-rev", batch_size: int | None = None):
@@ -80,3 +86,67 @@ def test_successful_subset_mismatch_withholds_quality() -> None:
     assert result["quality_comparable"] is False
     assert result["checks"]["samples.successful"] is False
     assert result["checks"]["samples.successful_sha256"] is False
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), 10**400])
+@pytest.mark.parametrize("section,key,row", [
+    ("latency_ms", "p50", "Latency p50 (ms)"),
+    ("samples", "failed", "Failed"),
+])
+def test_invalid_numeric_metrics_render_as_unavailable(value, section, key, row) -> None:
+    report = _report()
+    report[section][key] = value
+    rendered = render_markdown({"invalid": report, "control": _report()})
+    expected = "10.00" if section == "latency_ms" else "0"
+    assert f"| {row} | n/a | {expected} |" in rendered
+    assert "| F1 | 0.8000 | 0.8000 |" in rendered
+
+
+def test_matrix_cli_handles_json_numeric_overflow(tmp_path, capsys) -> None:
+    import argparse
+    import json
+
+    from jevguard_nsfa.matrix import main_from_args
+
+    report = _report()
+    source = tmp_path / "report.json"
+    source.write_text(json.dumps(report).replace('"failed": 0', '"failed": 1e309'))
+    output = tmp_path / "nested" / "matrix.md"
+    assert main_from_args(argparse.Namespace(report=[("test", source)], output=output)) == 0
+    assert "| Failed | n/a |" in output.read_text()
+    assert output.read_text().strip() == capsys.readouterr().out.strip()
+
+
+@pytest.mark.parametrize(
+    "value,beyond",
+    [
+        pytest.param(_FLOAT_LIMIT, False, id="limit"),
+        pytest.param(-_FLOAT_LIMIT, False, id="-limit"),
+        pytest.param(_FLOAT_LIMIT + 1, True, id="limit+1"),
+        pytest.param(-(_FLOAT_LIMIT + 1), True, id="-(limit+1)"),
+    ],
+)
+@pytest.mark.parametrize(
+    "section,key,row,digits",
+    [
+        ("latency_ms", "p50", "Latency p50 (ms)", 2),
+        ("samples", "failed", "Failed", 0),
+    ],
+)
+def test_integers_at_and_beyond_float_limit(value, beyond, section, key, row, digits) -> None:
+    report = _report()
+    report[section][key] = value
+    loaded = json.loads(json.dumps(report))
+    assert loaded[section][key] == value
+    rendered = render_markdown({"edge": loaded, "control": _report()})
+    expected = "n/a" if beyond else (f"{value:.{digits}f}" if digits else str(value))
+    control = "10.00" if section == "latency_ms" else "0"
+    assert f"| {row} | {expected} | {control} |" in rendered
+    assert "| F1 | 0.8000 | 0.8000 |" in rendered
+
+
+@pytest.mark.parametrize("value,expected", [(0, "0"), (3, "3"), (3.0, "3"), (3.9, "3")])
+def test_finite_count_format_is_preserved(value, expected) -> None:
+    report = _report()
+    report["samples"]["failed"] = value
+    assert f"| Failed | {expected} |" in render_markdown({"test": report})
