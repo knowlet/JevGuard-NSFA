@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,10 @@ def _raw(data: dict[str, Any], path: str) -> Any:
 def _finite_number(value: Any) -> float | int | None:
     """Keep only numbers that can participate in finite floating-point deltas."""
     if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    # An int past the largest finite float rounds back onto that float, so
+    # math.isfinite would accept it and a delta against the limit would be 0.
+    if isinstance(value, int) and abs(value) > int(sys.float_info.max):
         return None
     try:
         return value if math.isfinite(value) else None

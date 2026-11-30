@@ -13,6 +13,7 @@ import copy
 import hashlib
 import importlib
 import json
+import sys
 from typing import Any
 
 import pytest
@@ -359,6 +360,27 @@ def test_compare_withholds_nonfinite_or_nonnumeric_metric(side: int, value: Any)
     assert cells[side + 1] == "n/a"
     assert cells[3] == "n/a"
     assert cells[2 if side == 0 else 1] == ("0.4000" if side == 0 else "0.9000")
+
+
+@pytest.mark.parametrize(
+    "oversized",
+    [int(sys.float_info.max) + 1, -int(sys.float_info.max) - 1],
+    ids=["positive", "negative"],
+)
+def test_compare_withholds_integer_past_largest_finite_float(oversized: int) -> None:
+    """An int one past the float limit rounds onto that limit and must stay n/a.
+
+    ``math.isfinite`` accepts it, so an aligned pair against the limit itself
+    used to print both latency values and a 0.00 delta.
+    """
+    limit = int(sys.float_info.max) if oversized > 0 else -int(sys.float_info.max)
+    jev, sing = _pair()
+    jev["latency_ms"]["p50"] = oversized
+    sing["latency_ms"]["p50"] = limit
+
+    cells = _row_cells(render_markdown(jev, sing), "Latency p50 (ms)")
+
+    assert cells == ["Latency p50 (ms)", "n/a", str(limit), "n/a"]
 
 
 def test_compare_withholds_overflowed_delta() -> None:
