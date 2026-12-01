@@ -42,6 +42,32 @@ def test_cli_rejects_invalid_sample_counts_without_aborting_batch(tmp_path, coun
     assert summary["reports"][1]["errors"] == []
 
 
+def test_nonfinite_sample_count_summary_is_strict_json(tmp_path):
+    raw = json.dumps(valid_report()).replace('"attempted": 4', '"attempted": 1e400', 1)
+    assert '"attempted": 1e400' in raw
+    invalid = tmp_path / "invalid.json"
+    invalid.write_text(raw, encoding="utf-8")
+    valid = write_report(tmp_path, valid_report(), "valid.json")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--report", str(invalid), "--report", str(valid)],
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 1
+    assert result.stderr == ""
+
+    def reject_constant(constant):
+        raise ValueError(constant)
+
+    summary = json.loads(result.stdout, parse_constant=reject_constant)
+    rejected = summary["reports"][0]
+    assert summary["ok"] is False
+    assert [report["ok"] for report in summary["reports"]] == [False, True]
+    assert rejected["attempted"] is None
+    assert rejected["successful"] == 4 and rejected["failed"] == 0
+    assert "samples.attempted/successful/failed must be integers" in rejected["errors"]
+    assert summary["reports"][1]["errors"] == []
+
+
 @pytest.mark.parametrize("counts", [(0, 0, 0), (7, 4, 3), (10**400 + 3, 10**400, 3)])
 def test_cli_preserves_nonnegative_integer_boundaries(tmp_path, counts):
     path = write_report(tmp_path, report_with_counts(*counts))

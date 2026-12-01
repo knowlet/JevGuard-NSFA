@@ -26,6 +26,10 @@ def _close(actual: float, reported: Any) -> bool:
     return number is not None and math.isclose(actual, number, rel_tol=1e-10, abs_tol=1e-12)
 
 
+def _null_nonfinite(value: Any) -> Any:
+    return None if isinstance(value, float) and not math.isfinite(value) else value
+
+
 def _object(value: Any, field: str, errors: list[str]) -> dict[str, Any]:
     """Record invalid JSON object shapes before accessing their fields."""
     if not isinstance(value, dict):
@@ -117,12 +121,12 @@ def validate_report(path: Path) -> dict[str, Any]:
 
     return {
         "report": str(path),
-        "engine": data.get("engine"),
-        "benchmark": dataset.get("benchmark"),
-        "attempted": attempted,
-        "successful": successful,
-        "failed": failed,
-        "fingerprint": fingerprint,
+        "engine": _null_nonfinite(data.get("engine")),
+        "benchmark": _null_nonfinite(dataset.get("benchmark")),
+        "attempted": _null_nonfinite(attempted),
+        "successful": _null_nonfinite(successful),
+        "failed": _null_nonfinite(failed),
+        "fingerprint": _null_nonfinite(fingerprint),
         "ok": not errors,
         "errors": errors,
     }
@@ -134,7 +138,7 @@ def main() -> int:
     args = parser.parse_args()
     reports = [validate_report(path) for path in args.report]
     result = {"ok": all(report["ok"] for report in reports), "reports": reports}
-    print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    print(json.dumps(result, ensure_ascii=True, allow_nan=False, indent=2, sort_keys=True))
     return 0 if result["ok"] else 1
 
 

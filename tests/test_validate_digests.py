@@ -47,6 +47,26 @@ def test_equal_malformed_digests_fail_cli_without_losing_valid_report(tmp_path):
     ]
 
 
+def test_surrogate_fingerprint_cli_keeps_the_valid_report(tmp_path):
+    data = valid_report()
+    data["dataset"]["fingerprint"] = "a" * 63 + "\ud800"
+    invalid = write_report(tmp_path, data, "invalid.json")
+    valid = write_report(tmp_path, valid_report(), "valid.json")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--report", str(invalid), "--report", str(valid)],
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 1
+    assert result.stderr == ""
+    assert r"\ud800" in result.stdout
+    summary = json.loads(result.stdout)
+    assert summary["ok"] is False
+    assert [item["ok"] for item in summary["reports"]] == [False, True]
+    assert summary["reports"][0]["fingerprint"] == "a" * 63 + "\ud800"
+    assert "dataset.fingerprint is not a SHA-256 hex digest" in summary["reports"][0]["errors"]
+    assert summary["reports"][1]["errors"] == []
+
+
 def test_distinct_valid_digests_still_fail_alignment(tmp_path):
     data = valid_report()
     data["samples"]["successful_sha256"] = "b" * 64
