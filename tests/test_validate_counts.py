@@ -9,7 +9,9 @@ def test_invalid_confusion_count(tmp_path, field, value):
     data['quality']['binary'][field] = value
     result = validate_report(write_report(tmp_path, data))
     assert not result['ok']
-    assert any('confusion matrix' in e for e in result['errors'])
+    assert result['errors'] == [
+        'invalid quality.binary confusion matrix: counts must be non-negative JSON integers',
+    ]
 
 @pytest.mark.parametrize('value', [0, 1, 10**400])
 def test_valid_integer_counts(tmp_path, value):
