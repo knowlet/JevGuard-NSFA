@@ -6,6 +6,7 @@ import argparse
 import json
 import math
 from pathlib import Path
+from string import hexdigits
 from typing import Any
 
 
@@ -25,27 +26,69 @@ def _close(actual: float, reported: Any) -> bool:
     return number is not None and math.isclose(actual, number, rel_tol=1e-10, abs_tol=1e-12)
 
 
+def _summary_scalar(value: Any) -> Any:
+    """Keep diagnostic summary fields scalar and serializable as strict JSON."""
+    if isinstance(value, (dict, list)) or (isinstance(value, float) and not math.isfinite(value)):
+        return None
+    return value
+
+
+def _unreadable_report(path: Path, error: str) -> dict[str, Any]:
+    return {
+        "report": str(path),
+        "engine": None,
+        "benchmark": None,
+        "attempted": None,
+        "successful": None,
+        "failed": None,
+        "fingerprint": None,
+        "ok": False,
+        "errors": [error],
+    }
+
+
+def _object(value: Any, field: str, errors: list[str]) -> dict[str, Any]:
+    """Record invalid JSON object shapes before accessing their fields."""
+    if not isinstance(value, dict):
+        errors.append(f"{field} must be a JSON object")
+        return {}
+    return value
+
+
 def validate_report(path: Path) -> dict[str, Any]:
-    data = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return _unreadable_report(path, f"Cannot read report: {exc.strerror or type(exc).__name__}")
+    except UnicodeError:
+        return _unreadable_report(path, "Report is not valid UTF-8")
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        return _unreadable_report(path, "Report is not readable JSON")
     errors: list[str] = []
-    samples = data.get("samples", {})
+    data = _object(data, "report", errors)
+    samples = _object(data.get("samples", {}), "samples", errors)
     attempted = samples.get("attempted")
     successful = samples.get("successful")
     failed = samples.get("failed")
-    if not all(isinstance(value, int) for value in (attempted, successful, failed)):
+    if not all(type(value) is int for value in (attempted, successful, failed)):
         errors.append("samples.attempted/successful/failed must be integers")
+    elif any(value < 0 for value in (attempted, successful, failed)):
+        errors.append("samples.attempted/successful/failed must be non-negative")
     elif attempted != successful + failed:
         errors.append(
             f"sample accounting mismatch: attempted={attempted}, "
             f"successful={successful}, failed={failed}"
         )
 
-    dataset = data.get("dataset", {})
+    dataset = _object(data.get("dataset", {}), "dataset", errors)
     fingerprint = dataset.get("fingerprint")
     successful_digest = samples.get("successful_sha256")
-    if not isinstance(fingerprint, str) or len(fingerprint) != 64:
+    if not isinstance(fingerprint, str) or len(fingerprint) != 64 or any(c not in hexdigits for c in fingerprint):
         errors.append("dataset.fingerprint is not a SHA-256 hex digest")
-    if not isinstance(successful_digest, str) or len(successful_digest) != 64:
+    if (not isinstance(successful_digest, str) or len(successful_digest) != 64
+            or any(c not in hexdigits for c in successful_digest)):
         errors.append("samples.successful_sha256 is not a SHA-256 hex digest")
     if failed == 0 and fingerprint != successful_digest:
         errors.append("dataset.fingerprint differs from samples.successful_sha256")
@@ -56,10 +99,10 @@ def validate_report(path: Path) -> dict[str, Any]:
         errors.append("quality.binary is missing")
     else:
         try:
-            tp = int(binary["tp"])
-            tn = int(binary["tn"])
-            fp = int(binary["fp"])
-            fn = int(binary["fn"])
+            counts = [binary[name] for name in ("tp", "tn", "fp", "fn")]
+            if any(type(value) is not int or value < 0 for value in counts):
+                raise ValueError("counts must be non-negative JSON integers")
+            tp, tn, fp, fn = counts
             total = tp + tn + fp + fn
             precision = tp / (tp + fp) if tp + fp else 0.0
             recall = tp / (tp + fn) if tp + fn else 0.0
@@ -91,24 +134,31 @@ def validate_report(path: Path) -> dict[str, Any]:
             if ece is not None and (number is None or not 0.0 <= number <= 1.0):
                 errors.append("quality.binary.expected_calibration_error must be in [0, 1]")
 
-    if data.get("engine") == "singguard-nsfa":
+    engine = data.get("engine")
+    benchmark = dataset.get("benchmark")
+    for field, value in (("engine", engine), ("dataset.benchmark", benchmark)):
+        if value is not None and _summary_scalar(value) is None:
+            errors.append(f"{field} must be a finite JSON scalar")
+
+    if engine == "singguard-nsfa":
         manifest = data.get("head_manifest")
         if not isinstance(manifest, dict) or manifest.get("complete") is not True:
             errors.append("SingGuard head_manifest.complete is not true")
         if data.get("baseline_complete") is not True:
             errors.append("SingGuard baseline_complete is not true")
-        revision = data.get("model_revision", {}).get("resolved")
+        model_revision = _object(data.get("model_revision", {}), "model_revision", errors)
+        revision = model_revision.get("resolved")
         if not isinstance(revision, str) or not revision:
             errors.append("SingGuard model_revision.resolved is missing")
 
     return {
         "report": str(path),
-        "engine": data.get("engine"),
-        "benchmark": dataset.get("benchmark"),
-        "attempted": attempted,
-        "successful": successful,
-        "failed": failed,
-        "fingerprint": fingerprint,
+        "engine": _summary_scalar(engine),
+        "benchmark": _summary_scalar(benchmark),
+        "attempted": _summary_scalar(attempted),
+        "successful": _summary_scalar(successful),
+        "failed": _summary_scalar(failed),
+        "fingerprint": _summary_scalar(fingerprint),
         "ok": not errors,
         "errors": errors,
     }
@@ -120,7 +170,7 @@ def main() -> int:
     args = parser.parse_args()
     reports = [validate_report(path) for path in args.report]
     result = {"ok": all(report["ok"] for report in reports), "reports": reports}
-    print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    print(json.dumps(result, ensure_ascii=True, allow_nan=False, indent=2, sort_keys=True))
     return 0 if result["ok"] else 1
 
 
