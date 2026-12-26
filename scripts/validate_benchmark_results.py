@@ -26,8 +26,25 @@ def _close(actual: float, reported: Any) -> bool:
     return number is not None and math.isclose(actual, number, rel_tol=1e-10, abs_tol=1e-12)
 
 
-def _null_nonfinite(value: Any) -> Any:
-    return None if isinstance(value, float) and not math.isfinite(value) else value
+def _summary_scalar(value: Any) -> Any:
+    """Keep diagnostic summary fields scalar and serializable as strict JSON."""
+    if isinstance(value, (dict, list)) or (isinstance(value, float) and not math.isfinite(value)):
+        return None
+    return value
+
+
+def _unreadable_report(path: Path, error: str) -> dict[str, Any]:
+    return {
+        "report": str(path),
+        "engine": None,
+        "benchmark": None,
+        "attempted": None,
+        "successful": None,
+        "failed": None,
+        "fingerprint": None,
+        "ok": False,
+        "errors": [error],
+    }
 
 
 def _object(value: Any, field: str, errors: list[str]) -> dict[str, Any]:
@@ -39,7 +56,16 @@ def _object(value: Any, field: str, errors: list[str]) -> dict[str, Any]:
 
 
 def validate_report(path: Path) -> dict[str, Any]:
-    data = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return _unreadable_report(path, f"Cannot read report: {exc.strerror or type(exc).__name__}")
+    except UnicodeError:
+        return _unreadable_report(path, "Report is not valid UTF-8")
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        return _unreadable_report(path, "Report is not readable JSON")
     errors: list[str] = []
     data = _object(data, "report", errors)
     samples = _object(data.get("samples", {}), "samples", errors)
@@ -108,7 +134,13 @@ def validate_report(path: Path) -> dict[str, Any]:
             if ece is not None and (number is None or not 0.0 <= number <= 1.0):
                 errors.append("quality.binary.expected_calibration_error must be in [0, 1]")
 
-    if data.get("engine") == "singguard-nsfa":
+    engine = data.get("engine")
+    benchmark = dataset.get("benchmark")
+    for field, value in (("engine", engine), ("dataset.benchmark", benchmark)):
+        if value is not None and _summary_scalar(value) is None:
+            errors.append(f"{field} must be a finite JSON scalar")
+
+    if engine == "singguard-nsfa":
         manifest = data.get("head_manifest")
         if not isinstance(manifest, dict) or manifest.get("complete") is not True:
             errors.append("SingGuard head_manifest.complete is not true")
@@ -121,12 +153,12 @@ def validate_report(path: Path) -> dict[str, Any]:
 
     return {
         "report": str(path),
-        "engine": _null_nonfinite(data.get("engine")),
-        "benchmark": _null_nonfinite(dataset.get("benchmark")),
-        "attempted": _null_nonfinite(attempted),
-        "successful": _null_nonfinite(successful),
-        "failed": _null_nonfinite(failed),
-        "fingerprint": _null_nonfinite(fingerprint),
+        "engine": _summary_scalar(engine),
+        "benchmark": _summary_scalar(benchmark),
+        "attempted": _summary_scalar(attempted),
+        "successful": _summary_scalar(successful),
+        "failed": _summary_scalar(failed),
+        "fingerprint": _summary_scalar(fingerprint),
         "ok": not errors,
         "errors": errors,
     }
