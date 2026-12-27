@@ -15,6 +15,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .report_alignment import valid_metadata
+
 _MISSING = object()
 
 _METRICS: tuple[tuple[str, str, int], ...] = (
@@ -71,15 +73,15 @@ def _fmt(value: Any, digits: int) -> str:
     return str(value)
 
 
-def _same_present(values: list[Any]) -> bool:
-    if not values or any(value is _MISSING for value in values):
+def _same_present(path: str, values: list[Any]) -> bool:
+    if not values or any(not valid_metadata(path, value) for value in values):
         return False
     return all(value == values[0] for value in values[1:])
 
 
 def _revisions_compatible(revisions: list[Any]) -> bool:
     """Null means unpinned; a missing key is unknown and cannot prove alignment."""
-    if not revisions or any(value is _MISSING for value in revisions):
+    if not revisions or any(not valid_metadata("dataset.revision", value) for value in revisions):
         return False
     known = {value for value in revisions if value is not None}
     return len(known) <= 1
@@ -99,12 +101,12 @@ def alignment(reports: dict[str, dict[str, Any]]) -> dict[str, Any]:
     latency_scope_values = [_raw(report, "latency_scope") for report in values]
     batch_sizes = [_raw(report, "parameters.batch_size") for report in values]
 
-    benchmark_ok = _same_present(benchmark_values)
-    fingerprint_ok = _same_present(fingerprint_values)
-    threshold_ok = _same_present(threshold_values)
+    benchmark_ok = _same_present("dataset.benchmark", benchmark_values)
+    fingerprint_ok = _same_present("dataset.fingerprint", fingerprint_values)
+    threshold_ok = _same_present("parameters.threshold", threshold_values)
     revision_ok = _revisions_compatible(revision_values)
-    successful_ok = _same_present(successful_values)
-    successful_digest_ok = _same_present(successful_digest_values)
+    successful_ok = _same_present("samples.successful", successful_values)
+    successful_digest_ok = _same_present("samples.successful_sha256", successful_digest_values)
     quality_ok = (
         benchmark_ok
         and fingerprint_ok
@@ -115,7 +117,7 @@ def alignment(reports: dict[str, dict[str, Any]]) -> dict[str, Any]:
     )
 
     latency_scope_ok = all(value == "request" for value in latency_scope_values)
-    batch_ok = all(value in (_MISSING, 1) for value in batch_sizes)
+    batch_ok = all(value is _MISSING or valid_metadata("parameters.batch_size", value) for value in batch_sizes)
     latency_ok = quality_ok and latency_scope_ok and batch_ok
 
     return {
