@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .report_alignment import valid_metadata
+
 _MISSING = object()
 
 # Row groups: accuracy rows, latency rows, and the remaining operational rows.
@@ -106,6 +108,8 @@ def _equality_check(name: str, jev: dict[str, Any], singguard: dict[str, Any], p
     singguard_value = _raw(singguard, path)
     if jev_value is _MISSING or singguard_value is _MISSING:
         status = "unknown"
+    elif not all(valid_metadata(path, value) for value in (jev_value, singguard_value)):
+        return AlignmentCheck(name, jev_value, singguard_value, "mismatch", f"{name} contains invalid metadata")
     else:
         status = "ok" if jev_value == singguard_value else "mismatch"
     return AlignmentCheck(name, jev_value, singguard_value, status)
@@ -126,6 +130,9 @@ def _revision_check(jev: dict[str, Any], singguard: dict[str, Any]) -> Alignment
     singguard_value = _raw(singguard, "dataset.revision")
     if jev_value is _MISSING or singguard_value is _MISSING:
         status = "unknown"
+    elif not all(valid_metadata("dataset.revision", value) for value in (jev_value, singguard_value)):
+        return AlignmentCheck("dataset.revision", jev_value, singguard_value, "mismatch",
+                              "dataset.revision contains invalid metadata")
     elif jev_value is not None and singguard_value is not None and jev_value != singguard_value:
         status = "mismatch"
     else:
@@ -180,7 +187,7 @@ def _latency_checks(jev: dict[str, Any], singguard: dict[str, Any]) -> list[Alig
     if batch_size is _MISSING:
         batch_status = "unknown"
     else:
-        batch_status = "ok" if batch_size == 1 else "mismatch"
+        batch_status = "ok" if valid_metadata("parameters.batch_size", batch_size) else "mismatch"
     # The Jev runner is not batched, so it has no batch size to show here.
     return [
         AlignmentCheck("latency_scope", jev_scope, singguard_scope, scope_status),
